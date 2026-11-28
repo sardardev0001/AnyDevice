@@ -1,0 +1,12 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+.gradle/
+.idea/
+local.properties
+build/
+dist/
+*.spec
+*.jks
+*.keystore

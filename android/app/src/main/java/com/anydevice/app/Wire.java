@@ -1,0 +1,18 @@
+package com.anydevice.app;
+import java.io.*; import java.net.*; import java.security.*; import java.util.*; import javax.crypto.*; import javax.crypto.spec.*; import org.json.*; import java.nio.charset.StandardCharsets;
+final class Wire {
+ static final int PORT=47821, MAX=8*1024*1024; static final SecureRandom RANDOM=new SecureRandom();
+ static final byte[] REQ="AnyDevice/v1/request".getBytes(StandardCharsets.UTF_8), RES="AnyDevice/v1/response".getBytes(StandardCharsets.UTF_8);
+ static byte[] random(int n){byte[] a=new byte[n]; RANDOM.nextBytes(a); return a;}
+ static String hex(byte[] a){StringBuilder b=new StringBuilder(); for(byte x:a)b.append(String.format(Locale.ROOT,"%02x",x&255));return b.toString();}
+ static byte[] key(String s){s=s.trim(); if(!s.matches("[0-9a-fA-F]{64}"))throw new IllegalArgumentException("Expected 64 hexadecimal characters"); byte[] b=new byte[32];for(int i=0;i<32;i++)b[i]=(byte)Integer.parseInt(s.substring(i*2,i*2+2),16);return b;}
+ static byte[] crypt(byte[] key,byte[] b,byte[] aad,boolean enc)throws Exception{return Crypto.crypt(key,b,aad,enc);}
+ static byte[] read(InputStream s,int min,int max)throws Exception{DataInputStream d=new DataInputStream(s);int n=d.readInt();if(n<min||n>max)throw new IOException("Invalid packet size");byte[] b=new byte[n];d.readFully(b);return b;}
+ static void write(OutputStream s,byte[] b)throws Exception{if(b.length>MAX)throw new IOException("Too large");DataOutputStream d=new DataOutputStream(s);d.writeInt(b.length);d.write(b);d.flush();}
+ static JSONObject decode(byte[] k,byte[] b,byte[] aad)throws Exception{return new JSONObject(new String(crypt(k,b,aad,false),StandardCharsets.UTF_8));}
+ static byte[] encode(byte[] k,JSONObject q,byte[] aad)throws Exception{return crypt(k,q.toString().getBytes(StandardCharsets.UTF_8),aad,true);}
+ static JSONObject call(String host,byte[] k,String op,String token,JSONObject data)throws Exception{JSONObject q=data==null?new JSONObject():new JSONObject(data.toString());String id=UUID.randomUUID().toString();q.put("id",id).put("ts",System.currentTimeMillis()/1000).put("op",op).put("session",token);try(Socket s=new Socket()){s.connect(new InetSocketAddress(host,PORT),5000);s.setSoTimeout(8000);write(s.getOutputStream(),encode(k,q,REQ));JSONObject r=decode(k,read(s.getInputStream(),28,MAX),RES);if(!id.equals(r.optString("id")))throw new IOException("Response mismatch");if(!r.optBoolean("ok"))throw new IOException(r.optString("error","Rejected"));return r;}}
+ static class Replay {final Map<String,Long> seen=new HashMap<>();synchronized void check(JSONObject q)throws Exception{long now=System.currentTimeMillis()/1000, ts=q.getLong("ts");String id=q.getString("id");if(Math.abs(now-ts)>60||id.length()!=36)throw new IOException("Expired request");seen.values().removeIf(t->t<now-120);if(seen.containsKey(id)||seen.size()>=10000)throw new IOException("Replay or limit");seen.put(id,now);}}
+ static String ip(){try{Enumeration<NetworkInterface> ni=NetworkInterface.getNetworkInterfaces();String fallback="127.0.0.1";while(ni.hasMoreElements()){NetworkInterface n=ni.nextElement();if(!n.isUp()||n.isLoopback())continue;Enumeration<InetAddress> e=n.getInetAddresses();while(e.hasMoreElements()){InetAddress a=e.nextElement();if(a instanceof Inet4Address&&a.isSiteLocalAddress()){if(n.getName().startsWith("wlan")||n.getName().startsWith("ap"))return a.getHostAddress();fallback=a.getHostAddress();}}}return fallback;}catch(Exception e){return "127.0.0.1";}}
+ static String ipv4(String s)throws Exception{s=s.trim();if(!s.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))throw new IOException("Enter IPv4 address");for(String p:s.split("\\."))if(Integer.parseInt(p)>255)throw new IOException("Invalid IPv4");return s;}
+}
